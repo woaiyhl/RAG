@@ -1,4 +1,6 @@
 import axios from "axios";
+import type { AnswerMode, RagMetrics, RagStreamChunk, RegenerationInfo } from "../types/rag";
+import { consumeSSE } from "../utils/sse";
 
 const api = axios.create({
   baseURL: "/api/v1",
@@ -41,71 +43,31 @@ export const deleteDocument = async (id: number) => {
   return response.data;
 };
 
-export const chatStream = async (
-  query: string,
-  history: Array<{ role: string; content: string }>,
-  onChunk: (data: { answer?: string; sources?: any[]; status?: string }) => void,
-  onError: (error: any) => void,
-  onFinish: () => void,
-  signal?: AbortSignal,
-) => {
+type ChunkHandler = (data: RagStreamChunk) => void;
+type ErrorHandler = (error: any) => void;
+type FinishHandler = () => void | Promise<void>;
+
+async function streamPost(path: string, body: object, onChunk: ChunkHandler,
+  onError: ErrorHandler, onFinish: FinishHandler, signal?: AbortSignal, requireDone = true) {
   try {
-    const response = await fetch("/api/v1/rag/chat/stream", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query, history }),
-      signal,
+    const response = await fetch(path, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body), signal,
     });
-
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
+      const detail = await response.json().catch(() => ({}));
+      throw new Error(typeof detail.detail === "string" ? detail.detail : `请求失败 (${response.status})`);
     }
+    if (!response.body) throw new Error("回答连接未建立，请重试。");
+    await consumeSSE(response.body, onChunk, requireDone);
+  } catch (error) { onError(error); }
+  finally { await onFinish(); }
+}
 
-    const reader = response.body?.getReader();
-    const decoder = new TextDecoder();
-
-    if (!reader) {
-      throw new Error("Response body is not readable");
-    }
-
-    let buffer = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      // Split by newline characters to handle data: lines independently
-      // This is more robust than splitting by \n\n if the server sends single newlines
-      const lines = buffer.split(/\r?\n/);
-
-      // Keep the last line in the buffer as it might be incomplete
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        const trimmedLine = line.trim();
-        if (!trimmedLine) continue;
-
-        if (trimmedLine.startsWith("data: ")) {
-          try {
-            const jsonStr = trimmedLine.slice(6);
-            // console.log("Received chunk:", jsonStr); // Debug log
-            const data = JSON.parse(jsonStr);
-            onChunk(data);
-          } catch (e) {
-            console.warn("Failed to parse SSE data:", trimmedLine, e);
-          }
-        }
-      }
-    }
-  } catch (error) {
-    onError(error);
-  } finally {
-    onFinish();
-  }
-};
+export const chatStream = async (
+  query: string, history: Array<{ role: string; content: string }>, onChunk: ChunkHandler,
+  onError: ErrorHandler, onFinish: FinishHandler, signal?: AbortSignal,
+) => streamPost("/api/v1/rag/chat/stream", { query, history }, onChunk, onError, onFinish, signal, false);
 
 export interface Conversation {
   id: string;
@@ -119,6 +81,8 @@ export interface Message {
   role: "user" | "assistant";
   content: string;
   sources?: string | null;
+  metrics?: RagMetrics | null;
+  regeneration?: RegenerationInfo | null;
   created_at: string;
 }
 
@@ -136,8 +100,8 @@ export const createConversation = async (title?: string): Promise<Conversation> 
   return response.data;
 };
 
-export const getConversation = async (id: string): Promise<ConversationDetail> => {
-  const response = await api.get(`/conversations/${id}`);
+export const getConversation = async (id: string, signal?: AbortSignal): Promise<ConversationDetail> => {
+  const response = await api.get(`/conversations/${id}`, { signal });
   return response.data;
 };
 
@@ -159,74 +123,13 @@ export const updateConversationTitle = async (_id: string, _title: string) => {
 };
 
 export const chatStreamWithConversation = async (
-  conversationId: string,
-  query: string,
-  onChunk: (data: {
-    answer?: string;
-    sources?: any[];
-    error?: string;
-    message_id?: number;
-    user_message_id?: number;
-    status?: string;
-  }) => void,
-  onError: (error: any) => void,
-  onFinish: () => void,
-  signal?: AbortSignal,
-) => {
-  try {
-    const response = await fetch(`/api/v1/conversations/${conversationId}/chat`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ query }),
-      signal,
-    });
+  conversationId: string, query: string, onChunk: ChunkHandler, onError: ErrorHandler,
+  onFinish: FinishHandler, signal?: AbortSignal, answerMode: AnswerMode = "auto",
+) => streamPost(`/api/v1/conversations/${conversationId}/chat`, { query, answer_mode: answerMode },
+  onChunk, onError, onFinish, signal);
 
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-
-    const reader = response.body?.getReader();
-    const decoder = new TextDecoder();
-
-    if (!reader) {
-      throw new Error("Response body is not readable");
-    }
-
-    let buffer = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-
-      // Split by newline characters to handle data: lines independently
-      // This is more robust than splitting by \n\n if the server sends single newlines
-      const lines = buffer.split(/\r?\n/);
-
-      // Keep the last line in the buffer as it might be incomplete
-      buffer = lines.pop() || "";
-
-      for (const line of lines) {
-        const trimmedLine = line.trim();
-        if (!trimmedLine) continue;
-
-        if (trimmedLine.startsWith("data: ")) {
-          try {
-            const jsonStr = trimmedLine.slice(6);
-            // console.log("Received chunk:", jsonStr); // Debug log
-            const data = JSON.parse(jsonStr);
-            onChunk(data);
-          } catch (e) {
-            console.warn("Failed to parse SSE data:", trimmedLine, e);
-          }
-        }
-      }
-    }
-  } catch (error) {
-    onError(error);
-  } finally {
-    onFinish();
-  }
-};
+export const regenerateMessage = async (
+  conversationId: string, messageId: number, onChunk: ChunkHandler, onError: ErrorHandler,
+  onFinish: FinishHandler, signal?: AbortSignal, answerMode: AnswerMode = "auto",
+) => streamPost(`/api/v1/conversations/${conversationId}/messages/${messageId}/regenerate`,
+  { answer_mode: answerMode }, onChunk, onError, onFinish, signal);

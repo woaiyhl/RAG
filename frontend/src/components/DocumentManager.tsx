@@ -10,12 +10,14 @@ interface DocumentManagerProps {
   open: boolean;
   onClose: () => void;
   refreshTrigger: number; // 外部触发刷新（例如上传成功后）
+  readOnly?: boolean;
 }
 
 export const DocumentManager: React.FC<DocumentManagerProps> = ({
   open,
   onClose,
   refreshTrigger,
+  readOnly = false,
 }) => {
   const [documents, setDocuments] = useState<DocumentType[]>([]);
   const [loading, setLoading] = useState(false);
@@ -146,7 +148,7 @@ export const DocumentManager: React.FC<DocumentManagerProps> = ({
               <Eye size={16} />
             </button>
           </Tooltip>
-          <Popconfirm
+          {!readOnly && <Popconfirm
             title="删除文档"
             description="确定要删除该文档吗？这将同时删除相关的向量索引。"
             onConfirm={() => handleDelete(record.id)}
@@ -162,7 +164,7 @@ export const DocumentManager: React.FC<DocumentManagerProps> = ({
             >
               <Trash2 size={16} />
             </button>
-          </Popconfirm>
+          </Popconfirm>}
         </Space>
       ),
     },
@@ -173,7 +175,7 @@ export const DocumentManager: React.FC<DocumentManagerProps> = ({
       <Modal
         title={
           <div className="flex items-center gap-2">
-            <span>文档管理</span>
+            <span>{readOnly ? "示例文档" : "文档管理"}</span>
             <Tag color="blue">{documents.length} 篇</Tag>
           </div>
         }

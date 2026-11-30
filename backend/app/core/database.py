@@ -2,11 +2,12 @@ from sqlalchemy import create_engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 import os
+from app.core.config import settings
 
 # Create data directory if not exists
-os.makedirs("data", exist_ok=True)
+os.makedirs(settings.DATA_DIRECTORY, exist_ok=True)
 
-SQLALCHEMY_DATABASE_URL = "sqlite:///./data/sql_app.db"
+SQLALCHEMY_DATABASE_URL = f"sqlite:///{settings.DATA_DIRECTORY / 'sql_app.db'}"
 
 engine = create_engine(
     SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}

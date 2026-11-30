@@ -1,6 +1,7 @@
 from typing import List
 from langchain_core.documents import Document
 import logging
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -17,15 +18,15 @@ class RerankService:
     def _load_model(self):
         if not self.model_loaded:
             try:
-                from sentence_transformers import CrossEncoder
                 # Use a lightweight model by default. 
                 # ms-marco-TinyBERT-L-2 is very fast and small (~15MB)
                 # WARNING: This model is English-only. For Chinese, use 'BAAI/bge-reranker-base'
                 # For now, we default to None (disabled) to avoid poor performance on Chinese queries
                 # until a proper Chinese model is selected/downloaded.
-                model_name = None # "cross-encoder/ms-marco-TinyBERT-L-2-v2" 
+                model_name = settings.RERANK_MODEL_NAME or None
                 
                 if model_name:
+                    from sentence_transformers import CrossEncoder
                     logger.info(f"Loading Rerank model: {model_name}...")
                     self.model = CrossEncoder(model_name)
                     logger.info("Rerank model loaded successfully.")
@@ -43,12 +44,18 @@ class RerankService:
                 self.model = None
                 self.model_loaded = True
 
+    def available(self):
+        self._load_model()
+        return self.model is not None
+
     def rerank(self, query: str, documents: List[Document], top_k: int = 4) -> List[Document]:
         """Rerank documents based on query relevance using Cross-Encoder."""
         self._load_model()
         
-        if not self.model or not documents:
-            return documents[:top_k]
+        if not documents:
+            return []
+        if not self.model:
+            raise RuntimeError("重排模型未启用。")
             
         try:
             # Prepare pairs for scoring
@@ -75,4 +82,4 @@ class RerankService:
             
         except Exception as e:
             logger.error(f"Reranking failed: {e}")
-            return documents[:top_k]
+            raise RuntimeError("重排执行失败，未生成重排结果。") from e

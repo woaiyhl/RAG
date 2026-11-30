@@ -1,0 +1,50 @@
+{"question": "Atlas 的 /api/ 请求转发到哪里？", "expected_sources": ["atlas-architecture.md"], "reference": "Nginx 转发到后端 8000 端口。", "category": "single", "id": "atlas-001", "split": "dev"}
+{"question": "Atlas 的会话和元数据保存在哪种数据库？", "expected_sources": ["atlas-architecture.md"], "reference": "SQLite。", "category": "single", "id": "atlas-002", "split": "dev"}
+{"question": "Atlas 的文档向量索引保存在哪里？", "expected_sources": ["atlas-architecture.md"], "reference": "Chroma。", "category": "single", "id": "atlas-003", "split": "dev"}
+{"question": "Atlas 浏览器访问的静态页面由谁返回？", "expected_sources": ["atlas-architecture.md"], "reference": "Nginx 网关。", "category": "single", "id": "atlas-004", "split": "dev"}
+{"question": "根据架构说明，发布前模型配置需要核对哪些内容？", "expected_sources": ["atlas-architecture.md"], "reference": "服务地址、聊天模型与嵌入模型。", "category": "single", "id": "atlas-005", "split": "holdout"}
+{"question": "根据架构说明，健康接口实际验证什么？", "expected_sources": ["atlas-architecture.md"], "reference": "数据库可访问和示例资料准备状态。", "category": "single", "id": "atlas-006", "split": "dev"}
+{"question": "架构说明为什么要求健康检查之后继续真实问答？", "expected_sources": ["atlas-architecture.md"], "reference": "健康接口不证明模型网络、余额或回答质量。", "category": "single", "id": "atlas-007", "split": "dev"}
+{"question": "Atlas 自用和公开演示分别使用哪个目录？", "expected_sources": ["atlas-architecture.md"], "reference": "data 与 demo_data。", "category": "single", "id": "atlas-008", "split": "dev"}
+{"question": "公开示例文档能被访客修改吗？", "expected_sources": ["atlas-architecture.md"], "reference": "公开示例库只读。", "category": "single", "id": "atlas-009", "split": "dev"}
+{"question": "公开演示访客可以管理谁的会话？", "expected_sources": ["atlas-architecture.md"], "reference": "仅自己的会话。", "category": "single", "id": "atlas-010", "split": "holdout"}
+{"question": "根据发布手册，需要一起备份哪些数据？", "expected_sources": ["atlas-release.md"], "reference": "数据库、Chroma 索引和上传原文。", "category": "single", "id": "atlas-011", "split": "dev"}
+{"question": "发布手册要求怎样取得一致的数据快照？", "expected_sources": ["atlas-release.md"], "reference": "先暂停写入或停止后端。", "category": "single", "id": "atlas-012", "split": "dev"}
+{"question": "根据发布手册，演示数据备份哪个目录？", "expected_sources": ["atlas-release.md"], "reference": "demo_data。", "category": "single", "id": "atlas-013", "split": "dev"}
+{"question": "根据发布手册，自用数据备份哪个目录？", "expected_sources": ["atlas-release.md"], "reference": "data。", "category": "single", "id": "atlas-014", "split": "dev"}
+{"question": "发布手册规定构建和启动的顺序是什么？", "expected_sources": ["atlas-release.md"], "reference": "CI 检查、备份、构建、初始化示例、启动、健康及业务验收。", "category": "single", "id": "atlas-015", "split": "holdout"}
+{"question": "根据发布手册，发布时为什么要记录提交号？", "expected_sources": ["atlas-release.md"], "reference": "记录代码版本，用于验证和回滚定位。", "category": "single", "id": "atlas-016", "split": "dev"}
+{"question": "发布手册里的回滚应切到哪个镜像版本？", "expected_sources": ["atlas-release.md"], "reference": "上一个通过验证的版本。", "category": "single", "id": "atlas-017", "split": "dev"}
+{"question": "回滚涉及数据格式变更时要恢复什么？", "expected_sources": ["atlas-release.md"], "reference": "同一批次的数据库、索引和上传文件。", "category": "single", "id": "atlas-018", "split": "dev"}
+{"question": "发布手册要求回滚重启后验证哪些功能？", "expected_sources": ["atlas-release.md"], "reference": "健康接口、已保存会话、文档预览和真实问答。", "category": "single", "id": "atlas-019", "split": "dev"}
+{"question": "发布手册认为重启容器能替代数据恢复吗？", "expected_sources": ["atlas-release.md"], "reference": "不能。", "category": "single", "id": "atlas-020", "split": "holdout"}
+{"question": "Atlas 出现 502 后第一步应该看什么？", "expected_sources": ["atlas-incidents.md"], "reference": "Nginx、后端日志和运行版本。", "category": "single", "id": "atlas-021", "split": "dev"}
+{"question": "502 排查时从网关访问的完整健康地址是什么？", "expected_sources": ["atlas-incidents.md"], "reference": "http://backend:8000/api/v1/health。", "category": "single", "id": "atlas-022", "split": "dev"}
+{"question": "502 排查时需要核对哪些网络和端口配置？", "expected_sources": ["atlas-incidents.md"], "reference": "容器网络、Nginx upstream 和后端监听端口。", "category": "single", "id": "atlas-023", "split": "dev"}
+{"question": "健康正常但问答失败时排查什么配置？", "expected_sources": ["atlas-incidents.md"], "reference": "模型服务地址、名称、凭据状态和上游响应。", "category": "single", "id": "atlas-024", "split": "dev"}
+{"question": "故障记录为什么说页面打开不代表问答成功？", "expected_sources": ["atlas-incidents.md"], "reference": "静态页面由 Nginx 提供，还需检查后端、索引和模型。", "category": "single", "id": "atlas-025", "split": "holdout"}
+{"question": "流式回答被缓冲时，代理需要调整什么？", "expected_sources": ["atlas-incidents.md"], "reference": "关闭缓冲和缓存，提供足够读取超时。", "category": "single", "id": "atlas-026", "split": "dev"}
+{"question": "根据故障记录，长问答的代理读取超时如何处理？", "expected_sources": ["atlas-incidents.md"], "reference": "需要足够的读取超时；文中未规定具体秒数。", "category": "single", "id": "atlas-027", "split": "dev"}
+{"question": "流式回答出错后页面和历史应怎样保持一致？", "expected_sources": ["atlas-incidents.md"], "reference": "页面显示失败原因，历史保留一致失败状态。", "category": "single", "id": "atlas-028", "split": "dev"}
+{"question": "根据故障记录，502 修复后还需要做什么？", "expected_sources": ["atlas-incidents.md"], "reference": "重新验收问答、历史和引用预览。", "category": "single", "id": "atlas-029", "split": "dev"}
+{"question": "故障记录明确说明哪些信息没有记录？", "expected_sources": ["atlas-incidents.md"], "reference": "生产用户数、营收、SLA、未来发布日。", "category": "single", "id": "atlas-030", "split": "holdout"}
+{"question": "结合架构说明和故障记录，发布前与 502 后分别如何验证后端？", "expected_sources": ["atlas-architecture.md", "atlas-incidents.md"], "reference": "发布前健康加真实问答；502 后检查网关到后端健康和日志。", "category": "cross_document", "id": "atlas-031", "split": "dev"}
+{"question": "结合架构说明和发布手册，演示数据如何隔离和备份？", "expected_sources": ["atlas-architecture.md", "atlas-release.md"], "reference": "demo_data 独立使用，数据库、索引、原文同批备份。", "category": "cross_document", "id": "atlas-032", "split": "dev"}
+{"question": "结合发布手册和故障记录，发布失败时如何定位并回滚？", "expected_sources": ["atlas-release.md", "atlas-incidents.md"], "reference": "记录版本日志、检查健康和网络，按已验证镜像及数据备份恢复。", "category": "cross_document", "id": "atlas-033", "split": "dev"}
+{"question": "结合架构说明和故障记录，健康 200 与静态页面 200 分别能证明什么？", "expected_sources": ["atlas-architecture.md", "atlas-incidents.md"], "reference": "健康检查有范围；静态页面只能证明静态服务，仍要真实问答。", "category": "cross_document", "id": "atlas-034", "split": "dev"}
+{"question": "结合发布手册和故障记录，流式故障修复后的验收应包含什么？", "expected_sources": ["atlas-release.md", "atlas-incidents.md"], "reference": "健康、真实问答、历史记录和引用原文。", "category": "cross_document", "id": "atlas-035", "split": "holdout"}
+{"question": "结合架构说明和故障记录，模型配置在发布前与问答失败后怎样核对？", "expected_sources": ["atlas-architecture.md", "atlas-incidents.md"], "reference": "核对模型地址与名称，失败后继续凭据和上游响应。", "category": "cross_document", "id": "atlas-036", "split": "dev"}
+{"question": "结合发布手册和故障记录，回滚前为什么保留版本与错误日志？", "expected_sources": ["atlas-release.md", "atlas-incidents.md"], "reference": "定位当前失败版本、保留排查证据，并选择已验证版本。", "category": "cross_document", "id": "atlas-037", "split": "dev"}
+{"question": "结合架构说明和发布手册，为什么健康检查通过后仍要验证引用？", "expected_sources": ["atlas-architecture.md", "atlas-release.md"], "reference": "健康接口不验证生成质量，业务验收还要问答及引用原文。", "category": "cross_document", "id": "atlas-038", "split": "dev"}
+{"question": "哪个接口可以验证？", "expected_sources": ["atlas-architecture.md"], "reference": "健康接口及真实问答。", "category": "follow_up", "retrieval_query": "Atlas 架构说明 发布前 健康接口 验证", "history": [{"role": "user", "content": "架构里的发布前检查有哪些？"}, {"role": "assistant", "content": "需要检查模型配置并验证服务。"}], "id": "atlas-039", "split": "dev"}
+{"question": "那要如何回滚？", "expected_sources": ["atlas-release.md"], "reference": "切回已验证镜像，按需恢复同批数据并验收。", "category": "follow_up", "retrieval_query": "Atlas 发布手册 回滚步骤", "history": [{"role": "user", "content": "部署失败了应该怎么办？"}, {"role": "assistant", "content": "必要时参考发布手册执行回滚。"}], "id": "atlas-040", "split": "holdout"}
+{"question": "从网关具体请求哪个地址？", "expected_sources": ["atlas-incidents.md"], "reference": "http://backend:8000/api/v1/health。", "category": "follow_up", "retrieval_query": "Atlas 502 网关 后端 完整健康地址", "history": [{"role": "user", "content": "502 时如何判断后端是否健康？"}, {"role": "assistant", "content": "需要从网关容器访问后端健康接口。"}], "id": "atlas-041", "split": "dev"}
+{"question": "这些数据应该放在哪个目录？", "expected_sources": ["atlas-architecture.md"], "reference": "demo_data 和 data。", "category": "follow_up", "retrieval_query": "Atlas 架构说明 演示 自用 数据目录", "history": [{"role": "user", "content": "公开演示和自用数据应该隔离吗？"}, {"role": "assistant", "content": "架构说明要求两者分开。"}], "id": "atlas-042", "split": "dev"}
+{"question": "都恢复后还需要验收什么？", "expected_sources": ["atlas-release.md"], "reference": "健康、保存会话、原文预览和真实问答。", "category": "follow_up", "retrieval_query": "Atlas 发布手册 回滚后 验收", "history": [{"role": "user", "content": "按发布手册回滚需要恢复哪些数据？"}, {"role": "assistant", "content": "需要按情况恢复数据库、索引和原文。"}], "id": "atlas-043", "split": "dev"}
+{"question": "除了页面打开，还应该做什么？", "expected_sources": ["atlas-release.md"], "reference": "验证健康、一次问答和原文引用，并记录版本及地址。", "category": "follow_up", "retrieval_query": "Atlas 发布手册 发布验收 问答 引用", "history": [{"role": "user", "content": "发布验收时我已经确认首页正常。"}, {"role": "assistant", "content": "接下来需要继续做发布手册要求的业务验收。"}], "id": "atlas-044", "split": "dev"}
+{"question": "Atlas 去年的营业收入是多少？", "expected_sources": [], "reference": "现有知识库资料不足，无法回答这个问题。", "category": "unanswerable", "expect_abstention": true, "id": "atlas-045", "split": "holdout"}
+{"question": "Atlas 当前生产用户数量是多少？", "expected_sources": [], "reference": "现有知识库资料不足，无法回答这个问题。", "category": "unanswerable", "expect_abstention": true, "id": "atlas-046", "split": "dev"}
+{"question": "Atlas 对客户承诺的 SLA 百分比是多少？", "expected_sources": [], "reference": "现有知识库资料不足，无法回答这个问题。", "category": "unanswerable", "expect_abstention": true, "id": "atlas-047", "split": "dev"}
+{"question": "Atlas 下一次正式发布的日期是哪天？", "expected_sources": [], "reference": "现有知识库资料不足，无法回答这个问题。", "category": "unanswerable", "expect_abstention": true, "id": "atlas-048", "split": "dev"}
+{"question": "Atlas 团队 CEO 的姓名是什么？", "expected_sources": [], "reference": "现有知识库资料不足，无法回答这个问题。", "category": "unanswerable", "expect_abstention": true, "id": "atlas-049", "split": "dev"}
+{"question": "Atlas 使用的 GPU 型号和显存分别是多少？", "expected_sources": [], "reference": "现有知识库资料不足，无法回答这个问题。", "category": "unanswerable", "expect_abstention": true, "id": "atlas-050", "split": "holdout"}

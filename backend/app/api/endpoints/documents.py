@@ -4,13 +4,12 @@ from sqlalchemy.orm import Session
 from typing import List
 import os
 
-from app.core.database import get_db, engine
-from app.models.document import DocumentModel, Base
+from app.core.database import get_db
+from app.models.document import DocumentModel
 from app.schemas.document import Document
 from app.services.vector_store import VectorStoreService
-
-# Create tables
-Base.metadata.create_all(bind=engine)
+from app.core.config import settings
+from app.core.demo import require_personal_mode
 
 router = APIRouter()
 
@@ -27,7 +26,7 @@ def get_document_preview(document_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Document not found")
     
     # Construct file path
-    file_path = os.path.join("data", "uploads", f"{document.id}_{document.filename}")
+    file_path = settings.DATA_DIRECTORY / "uploads" / f"{document.id}_{document.filename}"
     
     if not os.path.exists(file_path):
         raise HTTPException(status_code=404, detail="File not found on server")
@@ -45,7 +44,7 @@ def get_document_preview(document_id: int, db: Session = Depends(get_db)):
         content_disposition_type="inline"
     )
 
-@router.delete("/{document_id}")
+@router.delete("/{document_id}", dependencies=[Depends(require_personal_mode)])
 def delete_document(document_id: int, db: Session = Depends(get_db)):
     """Delete a document by ID."""
     document = db.query(DocumentModel).filter(DocumentModel.id == document_id).first()
@@ -62,7 +61,7 @@ def delete_document(document_id: int, db: Session = Depends(get_db)):
         
     # 2. Delete file from storage
     try:
-        file_path = os.path.join("data", "uploads", f"{document.id}_{document.filename}")
+        file_path = settings.DATA_DIRECTORY / "uploads" / f"{document.id}_{document.filename}"
         if os.path.exists(file_path):
             os.remove(file_path)
     except Exception as e:

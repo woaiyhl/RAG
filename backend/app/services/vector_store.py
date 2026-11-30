@@ -7,6 +7,7 @@ from app.core.config import settings
 from typing import List
 from langchain_core.documents import Document
 from urllib.parse import urlsplit
+from app.services.sources import chunk_identity
 import jieba
 
 # Global cache for BM25 retriever to avoid rebuilding it on every request
@@ -42,6 +43,8 @@ class VectorStoreService:
         """Add documents to the vector store with batching."""
         if not documents:
             return
+        for document in documents:
+            document.metadata["chunk_id"] = document.metadata.get("chunk_id") or chunk_identity(document)
             
         # Invalidate BM25 cache when new documents are added
         global _bm25_retriever_cache

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, UploadFile, File, HTTPException, Form, Depends
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
-from typing import List
+from typing import List, Literal
 import shutil
 import os
 import uuid
@@ -11,6 +11,8 @@ from app.services.vector_store import VectorStoreService
 from app.services.rag_engine import RAGEngine
 from app.core.database import get_db
 from app.models.document import DocumentModel
+from app.core.config import settings
+from app.core.demo import require_personal_mode
 from pydantic import BaseModel
 
 # Configure logging
@@ -22,12 +24,13 @@ router = APIRouter()
 class ChatRequest(BaseModel):
     query: str
     history: List[dict] = []
+    answer_mode: Literal["auto", "knowledge"] = "auto"
 
 class ChatResponse(BaseModel):
     answer: str
     sources: List[str]
 
-@router.post("/upload")
+@router.post("/upload", dependencies=[Depends(require_personal_mode)])
 async def upload_document(
     file: UploadFile = File(...),
     db: Session = Depends(get_db)
@@ -50,7 +53,7 @@ async def upload_document(
         file_ext = os.path.splitext(file.filename)[1]
         
         # Ensure uploads directory exists
-        upload_dir = os.path.join("data", "uploads")
+        upload_dir = settings.DATA_DIRECTORY / "uploads"
         os.makedirs(upload_dir, exist_ok=True)
         
         # Save with ID prefix to avoid collisions
@@ -108,12 +111,12 @@ async def upload_document(
 from fastapi.responses import StreamingResponse
 import json
 
-@router.post("/chat", response_model=ChatResponse)
+@router.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_personal_mode)])
 async def chat(request: ChatRequest):
     """Chat with the RAG knowledge base."""
     try:
         rag_engine = RAGEngine()
-        result = await rag_engine.aget_answer(request.query)
+        result = await rag_engine.aget_answer(request.query, chat_history=request.history, answer_mode=request.answer_mode)
         
         sources = [doc.page_content[:1000] + "..." for doc in result.get("source_documents", [])]
         
@@ -125,14 +128,14 @@ async def chat(request: ChatRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@router.post("/chat/stream")
+@router.post("/chat/stream", dependencies=[Depends(require_personal_mode)])
 async def chat_stream(request: ChatRequest):
     """Chat with the RAG knowledge base (Streaming)."""
     try:
         rag_engine = RAGEngine()
         
         async def generate():
-            async for chunk in rag_engine.astream_answer_generator(request.query, chat_history=request.history):
+            async for chunk in rag_engine.astream_answer_generator(request.query, chat_history=request.history, answer_mode=request.answer_mode):
                 # Ensure we send valid JSON in SSE format
                 yield f"data: {json.dumps(chunk)}\n\n"
         

@@ -5,13 +5,16 @@ import {
   getConversation,
   chatStreamWithConversation,
   deleteMessage,
+  regenerateMessage,
 } from "./services/api";
+import type { ConversationDetail } from "./services/api";
 import { DocumentManager } from "./components/DocumentManager";
 import { DocumentPreview, PreviewFile } from "./components/DocumentPreview";
 import { Sidebar } from "./components/Sidebar";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { unwrapAssistantMarkdown } from "./utils/markdown";
+import { AnswerContent } from "./components/AnswerContent";
+import type { AnswerMode, RagSource } from "./types/rag";
 import {
   Send,
   Upload,
@@ -40,10 +43,26 @@ import { useChatStore } from "./store/useChatStore";
 import { useSpeechRecognition } from "./hooks/useSpeechRecognition";
 import { ReferenceSidebar } from "./components/ReferenceSidebar";
 import { VoiceWave } from "./components/VoiceWave";
+import { Link } from "react-router-dom";
+import { useRuntimeConfig } from "./context/RuntimeConfig";
+import { ChatWelcome } from "./components/ChatWelcome";
 
 // interface Message removed as it is imported from store
 
+function historyMessages(data: ConversationDetail) {
+  const previous = useChatStore.getState().conversations[data.id]?.messages || [];
+  return data.messages.map(msg => ({
+    id: String(msg.id), uid: previous.find(item => item.id === String(msg.id))?.uid || String(msg.id),
+    role: msg.role,
+    content: msg.content || (msg.role === "assistant" ? "上次请求未返回回答，请重新生成。" : ""),
+    sources: msg.sources ? JSON.parse(msg.sources) : undefined,
+    metrics: msg.metrics, regeneration: msg.regeneration,
+  }));
+}
+
 function App() {
+  const { config: runtimeConfig, refresh: refreshConfig } = useRuntimeConfig();
+  const config = runtimeConfig!;
   const {
     activeId,
     setActiveId,
@@ -63,6 +82,10 @@ function App() {
   const isLoading = currentConversation?.isLoading || false;
 
   const [input, setInput] = useState("");
+  const [answerMode, setAnswerMode] = useState<AnswerMode>(() => {
+    try { return localStorage.getItem("rag-answer-mode") === "knowledge" ? "knowledge" : "auto"; }
+    catch { return "auto"; }
+  });
   const [isUploading, setIsUploading] = useState(false);
   const [uploadStatus, setUploadStatus] = useState<"idle" | "success" | "error">("idle");
   const [refreshDocsTrigger, setRefreshDocsTrigger] = useState(0);
@@ -77,16 +100,19 @@ function App() {
   // currentConversationId replaced by activeId from store
   const [refreshSidebarTrigger, setRefreshSidebarTrigger] = useState(0);
   const [isKnowledgeBaseOpen, setIsKnowledgeBaseOpen] = useState(true);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(() => window.matchMedia("(min-width: 768px)").matches);
 
   // Reference Sidebar State
   const [isRefSidebarOpen, setIsRefSidebarOpen] = useState(false);
-  const [activeReferences, setActiveReferences] = useState<string[]>([]);
+  const [activeReferences, setActiveReferences] = useState<Array<RagSource | string>>([]);
   const [activeQuery, setActiveQuery] = useState<string>("");
+  const [activeCitationId, setActiveCitationId] = useState<number>();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   // abortControllerRef removed, managed by store
   const skipFetchRef = useRef(false);
+  const historyRevision = useRef(0);
+  const pendingCreation = useRef(false);
 
   // Load conversation history
   useEffect(() => {
@@ -106,24 +132,41 @@ function App() {
 
       // We don't set global loading here to avoid flickering or blocking UI
       // just fetch and update
-      getConversation(activeId)
+      const controller = new AbortController();
+      const revision = ++historyRevision.current;
+      getConversation(activeId, controller.signal)
         .then((data) => {
-          const formattedMessages = data.messages.map((msg) => ({
-            id: msg.id.toString(),
-            uid: msg.id.toString(), // Use DB ID as UID for historical messages
-            role: msg.role,
-            content: msg.content || (msg.role === "assistant" ? "上次请求未返回回答，请重新生成。" : ""),
-            sources: msg.sources ? JSON.parse(msg.sources) : undefined,
-          }));
-          setStoreMessages(activeId, formattedMessages);
+          if (controller.signal.aborted || revision !== historyRevision.current) return;
+          setStoreMessages(activeId, historyMessages(data));
         })
         .catch((err) => {
-          console.error(err);
+          if (!controller.signal.aborted) console.error(err);
         });
+      return () => controller.abort();
     } else {
       // activeId is null (New Chat), nothing to load
     }
   }, [activeId]);
+
+  const hasPendingRegeneration = messages.some(msg => msg.regeneration?.status === "generating");
+  useEffect(() => {
+    if (!activeId || !hasPendingRegeneration || currentConversation?.isLoading) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      const revision = historyRevision.current;
+      try {
+        const data = await getConversation(activeId);
+        if (disposed || revision !== historyRevision.current || useChatStore.getState().abortControllers[activeId]) return;
+        setStoreMessages(activeId, historyMessages(data));
+        if (data.messages.some(msg => msg.regeneration?.status === "generating")) timer = setTimeout(poll, 2000);
+      } catch {
+        if (!disposed) timer = setTimeout(poll, 4000);
+      }
+    };
+    timer = setTimeout(poll, 1000);
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [activeId, hasPendingRegeneration, currentConversation?.isLoading, setStoreMessages]);
 
   const handleNewConversation = () => {
     setActiveId(null);
@@ -165,8 +208,9 @@ function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
-  const handleViewReferences = (sources: string[], messageId: string) => {
+  const handleViewReferences = (sources: Array<RagSource | string>, messageId: string, citationId?: number) => {
     setActiveReferences(sources);
+    setActiveCitationId(citationId);
 
     // Find the user query corresponding to this assistant message
     const msgIndex = messages.findIndex((m) => m.id === messageId);
@@ -225,14 +269,13 @@ function App() {
       message.error("文档上传失败");
     } finally {
       setIsUploading(false);
+      refreshConfig();
     }
   };
 
   const handleStop = () => {
     if (activeId) {
       abortRequest(activeId);
-      setAbortController(activeId, null);
-      setStoreLoading(activeId, false);
     }
   };
 
@@ -254,43 +297,71 @@ function App() {
   };
 
   const handleRegenerate = async (messageId: string) => {
-    if (isLoading) return;
-    const msgIndex = messages.findIndex((m) => m.id === messageId);
-    if (msgIndex === -1) return;
+    const state = useChatStore.getState();
+    const conversationId = state.activeId;
+    if (!conversationId || state.conversations[conversationId]?.isLoading) return;
+    const original = state.conversations[conversationId]?.messages.find(msg => msg.id === messageId);
+    if (!original || original.role !== "assistant" || original.regeneration?.status === "generating") return;
+    ++historyRevision.current;
+    const controller = new AbortController();
+    setAbortController(conversationId, controller);
+    setStoreLoading(conversationId, true);
+    updateMessage(conversationId, messageId, msg => ({
+      ...msg, regeneration: { status: "generating", answer_mode: answerMode, error: null },
+    }));
+    let draft = "";
+    let draftSources: any[] = [];
+    let draftMetrics: typeof original.metrics = null;
+    let attemptId: string | undefined;
+    let failure: string | undefined;
+    let interrupted = false;
+    let committed = false;
+    let reconciled = false;
 
-    const msg = messages[msgIndex];
-    if (msg.role !== "assistant") return;
-
-    let userMsgIndex = -1;
-    for (let i = msgIndex - 1; i >= 0; i--) {
-      if (messages[i].role === "user") {
-        userMsgIndex = i;
-        break;
+    await regenerateMessage(conversationId, Number(messageId), data => {
+      if (data.regeneration_id) attemptId = data.regeneration_id;
+      if (data.answer_reset) { draft = ""; draftSources = []; }
+      if (data.answer) draft += data.answer;
+      if (data.sources) draftSources = data.sources;
+      if (data.metrics) draftMetrics = data.metrics;
+      if (data.error) failure = data.error;
+      if (data.done && data.regeneration_state === "succeeded" && draft.trim()) {
+        committed = true;
+        updateMessage(conversationId, messageId, msg => ({
+          ...msg, content: draft, sources: draftSources, metrics: draftMetrics,
+          regeneration: { id: attemptId, status: "succeeded", answer_mode: answerMode, error: null },
+        }));
       }
-    }
-
-    if (userMsgIndex === -1) {
-      message.error("无法重新生成：找不到对应的问题");
-      return;
-    }
-
-    const userMsg = messages[userMsgIndex];
-    const userQuery = userMsg.content;
-    const assistantMsgId = msg.id;
-    const userMsgId = userMsg.id;
-
-    if (activeId) {
-      deleteMessageFromStore(activeId, assistantMsgId);
-      deleteMessageFromStore(activeId, userMsgId);
-
+    }, error => {
+      interrupted = error?.name === "AbortError";
+      if (interrupted) failure = "重新生成已停止，原回答已保留。";
+      else failure ||= error instanceof Error ? error.message : "重新生成失败，请重试。";
+    }, async () => {
       try {
-        await deleteMessage(activeId, parseInt(assistantMsgId));
-        await deleteMessage(activeId, parseInt(userMsgId));
-      } catch (error) {
-        console.error("Failed to delete messages for regeneration:", error);
+        const data = await getConversation(conversationId);
+        const saved = historyMessages(data).find(msg => msg.id === messageId);
+        if (saved) {
+          const savedAttempt = saved.regeneration;
+          reconciled = !!savedAttempt?.id && (savedAttempt.id === attemptId ||
+            (!attemptId && savedAttempt.id !== original.regeneration?.id));
+          updateMessage(conversationId, messageId, current => ({
+            ...current, ...saved, uid: current.uid,
+            regeneration: reconciled || committed ? savedAttempt : current.regeneration,
+          }));
+        }
+      } catch {
+        failure ||= "暂时无法同步生成结果，请刷新会话确认；原回答仍保留。";
+      } finally {
+        if (failure && !reconciled && !committed) updateMessage(conversationId, messageId, msg => ({
+          ...msg, regeneration: {
+            id: attemptId, status: interrupted ? "interrupted" : "failed", error: failure,
+          },
+        }));
+        setStoreLoading(conversationId, false);
+        setAbortController(conversationId, null);
+        setRefreshSidebarTrigger(value => value + 1);
       }
-      handleSend(userQuery);
-    }
+    }, controller.signal, answerMode);
   };
 
   const handleSend = async (overrideInput?: string | React.SyntheticEvent) => {
@@ -298,8 +369,11 @@ function App() {
     // Check global loading or specific loading?
     // We should prevent sending if THIS conversation is loading.
     // But since handleSend is usually triggered from UI where activeId is set...
-    const conversationId = activeId;
-    if (!textToSend.trim() || (conversationId && conversations[conversationId]?.isLoading)) return;
+    const state = useChatStore.getState();
+    const conversationId = state.activeId;
+    if (!textToSend.trim() || pendingCreation.current || (conversationId && state.conversations[conversationId]?.isLoading)) return;
+    ++historyRevision.current;
+    pendingCreation.current = true;
 
     const userMessage = textToSend;
     if (textToSend === input) setInput("");
@@ -330,6 +404,7 @@ function App() {
 
       const controller = new AbortController();
       setAbortController(targetConversationId, controller);
+      pendingCreation.current = false;
 
       const assistantMsgId = (Date.now() + 1).toString();
       const assistantMsgUid = assistantMsgId; // UID stays constant
@@ -346,6 +421,12 @@ function App() {
         targetConversationId,
         userMessage,
         (data) => {
+          if (data.answer_reset) {
+            updateMessage(targetConversationId!, currentAssistantId, msg => ({ ...msg, content: "", sources: undefined }));
+          }
+          if (data.metrics) {
+            updateMessage(targetConversationId!, currentAssistantId, msg => ({ ...msg, metrics: data.metrics }));
+          }
           if (data.status) {
             updateMessage(targetConversationId!, currentAssistantId, (msg) => ({
               ...msg,
@@ -400,7 +481,7 @@ function App() {
           updateMessage(targetConversationId!, currentAssistantId, (msg) => ({
             ...msg,
             status: undefined,
-            content: msg.content + "\n\n❌ 发生错误，请重试。",
+            content: msg.content + `\n\n❌ ${error instanceof Error ? error.message : "发生错误，请重试。"}`,
           }));
         },
         () => {
@@ -414,8 +495,10 @@ function App() {
           setRefreshSidebarTrigger((prev) => prev + 1);
         },
         controller.signal,
+        answerMode,
       );
     } catch (error) {
+      pendingCreation.current = false;
       console.error(error);
       if (targetConversationId) {
         setStoreLoading(targetConversationId, false);
@@ -438,13 +521,14 @@ function App() {
         },
       }}
     >
-      <div className="flex h-screen bg-gray-100 font-sans overflow-hidden">
+      <div className="flex h-dvh bg-gray-100 font-sans overflow-hidden">
+        {isSidebarOpen && <button className="fixed inset-0 bg-gray-950/40 z-20 md:hidden" aria-label="关闭侧边栏" onClick={() => setIsSidebarOpen(false)} />}
         {/* Sidebar - Dark Modern */}
         <motion.div
-          initial={{ width: 320 }}
+          initial={false}
           animate={{ width: isSidebarOpen ? 320 : 0 }}
           transition={{ duration: 0.3, ease: "easeInOut" }}
-          className="bg-gray-900 text-white flex flex-col shadow-2xl z-10 overflow-hidden relative"
+          className="bg-gray-900 text-white flex flex-col shadow-2xl z-30 overflow-hidden absolute inset-y-0 left-0 md:relative shrink-0"
         >
           <div className="w-80 h-full flex flex-col">
             <div className="p-6 border-b border-gray-800 flex items-center justify-between">
@@ -453,8 +537,8 @@ function App() {
                   <Bot className="w-6 h-6 text-white" />
                 </div>
                 <div>
-                  <h1 className="text-xl font-bold tracking-tight">RAG Knowledge</h1>
-                  <p className="text-xs text-gray-400 font-medium">智能知识库问答系统</p>
+                  <Link to="/" className="text-xl font-bold tracking-tight">RAG Knowledge</Link>
+                  <p className="text-xs text-gray-400 font-medium">{config.demo_mode ? "研发知识助手 · 公开演示" : "研发知识助手"}</p>
                 </div>
               </div>
               <button
@@ -468,8 +552,8 @@ function App() {
 
             <Sidebar
               currentConversationId={activeId}
-              onSelectConversation={setActiveId}
-              onNewConversation={handleNewConversation}
+              onSelectConversation={(id) => { setActiveId(id); if (window.innerWidth < 768) setIsSidebarOpen(false); }}
+              onNewConversation={() => { handleNewConversation(); if (window.innerWidth < 768) setIsSidebarOpen(false); }}
               refreshTrigger={refreshSidebarTrigger}
             />
 
@@ -479,7 +563,7 @@ function App() {
                 className="w-full flex items-center justify-between p-4 hover:bg-gray-800/50 transition-colors group"
               >
                 <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider group-hover:text-gray-400 transition-colors">
-                  知识库管理
+                  {config.demo_mode ? "示例知识库" : "知识库管理"}
                 </h3>
                 <ChevronDown
                   className={`w-4 h-4 text-gray-500 transition-transform duration-300 ease-in-out ${
@@ -498,7 +582,7 @@ function App() {
                     className="overflow-hidden"
                   >
                     <div className="px-4 pb-4 space-y-4">
-                      <div className="space-y-2">
+                      {!config.demo_mode && <div className="space-y-2">
                         <label
                           className={`
                         group flex flex-col items-center justify-center w-full h-20 
@@ -541,7 +625,7 @@ function App() {
                             disabled={isUploading}
                           />
                         </label>
-                      </div>
+                      </div>}
 
                       <button
                         onClick={() => setIsDocManagerOpen(true)}
@@ -549,13 +633,13 @@ function App() {
                       >
                         <Settings className="w-4 h-4 text-gray-400 group-hover:text-primary-400" />
                         <span className="text-xs text-gray-300 font-medium group-hover:text-white">
-                          管理文档列表
+                          {config.demo_mode ? "浏览示例文档" : "管理文档列表"}
                         </span>
                       </button>
 
                       <div className="flex items-center gap-2 text-gray-500 text-xs pt-2 border-t border-gray-800">
                         <div className="w-1.5 h-1.5 rounded-full bg-green-500"></div>
-                        系统运行正常
+                        {config.document_count} 篇已收录文档{config.mock_mode ? " · 模拟交互" : ""}
                       </div>
                     </div>
                   </motion.div>
@@ -571,6 +655,7 @@ function App() {
             setIsDocManagerOpen(false);
           }}
           refreshTrigger={refreshDocsTrigger}
+          readOnly={config.demo_mode}
         />
 
         <DocumentPreview
@@ -584,13 +669,14 @@ function App() {
           onClose={() => setIsRefSidebarOpen(false)}
           sources={activeReferences}
           query={activeQuery}
+          selectedCitationId={activeCitationId}
           onViewDocument={handleViewDocument}
         />
 
         {/* Main Chat Area */}
-        <div className="flex-1 flex flex-col relative bg-white">
+        <div className="flex-1 min-w-0 flex flex-col relative bg-white">
           {/* Header (Optional, mostly for mobile but good for spacing) */}
-          <div className="h-16 border-b border-gray-100 flex items-center justify-between px-8 bg-white/80 backdrop-blur-md sticky top-0 z-10">
+          <div className="h-16 shrink-0 border-b border-gray-100 flex items-center justify-between px-4 md:px-8 bg-white/80 backdrop-blur-md sticky top-0 z-10">
             <div className="flex items-center gap-4">
               {!isSidebarOpen && (
                 <button
@@ -606,23 +692,13 @@ function App() {
                 AI 问答助手
               </h2>
             </div>
-            <div className="text-sm text-gray-400">Based on RAG Technology</div>
+            <Link to="/" className="text-sm text-gray-500 hover:text-primary-700 py-3">项目首页</Link>
           </div>
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto px-8 py-6 space-y-8 scroll-smooth">
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 md:px-8 py-6 space-y-8 scroll-smooth">
             {messages.length === 0 && (
-              <div className="h-full flex flex-col items-center justify-center text-gray-400 space-y-6 -mt-16">
-                <div className="bg-gray-50 p-8 rounded-full shadow-inner">
-                  <Bot className="w-20 h-20 text-gray-300" />
-                </div>
-                <div className="text-center space-y-2">
-                  <h3 className="text-xl font-semibold text-gray-700">欢迎使用 RAG 知识库</h3>
-                  <p className="text-gray-500 max-w-md">
-                    请先在左侧上传您的技术文档，然后就可以开始向我提问了。
-                  </p>
-                </div>
-              </div>
+              <ChatWelcome config={config} onQuestion={handleSend} />
             )}
 
             <AnimatePresence>
@@ -643,6 +719,13 @@ function App() {
                   )}
 
                   <div className={`flex flex-col space-y-2 max-w-[85%]`}>
+                    {msg.regeneration?.status === "generating" && <p className="flex items-center gap-2 text-xs text-sky-700" role="status">
+                      <Loader2 size={14} className="animate-spin" />正在重新生成，原回答已保留
+                    </p>}
+                    {(msg.regeneration?.status === "failed" || msg.regeneration?.status === "interrupted") && <p className="text-xs leading-6 text-amber-700" role="status">
+                      {msg.regeneration.error || "重新生成未完成"}
+                      {!msg.regeneration.error?.includes("原回答") && " 原回答已保留，可再次重新生成。"}
+                    </p>}
                     <div
                       className={`
                     rounded-2xl px-6 shadow-sm
@@ -679,14 +762,9 @@ function App() {
                           )}
                         </div>
                       ) : (
-                        <ReactMarkdown
-                          className={`prose prose-sm max-w-none ${
-                            msg.role === "user" ? "prose-invert" : ""
-                          }`}
-                          remarkPlugins={[remarkGfm]}
-                        >
-                          {(msg.role === "assistant" ? unwrapAssistantMarkdown(msg.content) : msg.content) || "本次请求未返回回答，请重新生成。"}
-                        </ReactMarkdown>
+                        msg.role === "assistant" ? <AnswerContent content={msg.content} sources={msg.sources}
+                          onCitation={id => handleViewReferences(msg.sources || [], msg.id, id)} />
+                          : <ReactMarkdown className="prose prose-sm max-w-none prose-invert" remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
                       )}
                     </div>
 
@@ -697,11 +775,16 @@ function App() {
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-full text-xs font-medium text-gray-600 transition-colors group"
                         >
                           <BookOpen className="w-3.5 h-3.5 text-gray-400 group-hover:text-primary-500 transition-colors" />
-                          参考 {msg.sources.length} 篇资料
+                          参考 {msg.sources.length} 处来源
                           <ChevronRight className="w-3 h-3 text-gray-400 group-hover:text-gray-600 transition-colors" />
                         </button>
                       </div>
                     )}
+
+                    {msg.role === "assistant" && msg.metrics && <p className="text-xs text-gray-500">
+                      {{ knowledge: "知识库资料", web: "网络资料", general: "通用知识", mock: "模拟回答" }[msg.metrics.source_type]}
+                      {Number.isFinite(msg.metrics.total_ms) ? ` · 用时 ${(msg.metrics.total_ms / 1000).toFixed(1)} 秒` : ""}
+                    </p>}
 
                     {msg.role === "assistant" &&
                       !isLoading &&
@@ -721,6 +804,7 @@ function App() {
                           <Tooltip title="重新生成">
                             <button
                               onClick={() => handleRegenerate(msg.id)}
+                              disabled={msg.regeneration?.status === "generating"}
                               className="flex items-center gap-1 text-gray-400 hover:text-gray-600 transition-colors"
                             >
                               <RotateCw className="w-4 h-4" />
@@ -753,7 +837,18 @@ function App() {
           </div>
 
           {/* Input Area */}
-          <div className="p-6 bg-white border-t border-gray-100">
+          <div className="p-3 md:p-6 bg-white border-t border-gray-100">
+            <div className="max-w-4xl mx-auto mb-3 flex justify-end">
+              <select aria-label="回答范围" value={answerMode} disabled={isLoading} onChange={event => {
+                const mode = event.target.value as AnswerMode;
+                setAnswerMode(mode);
+                try { localStorage.setItem("rag-answer-mode", mode); } catch { /* Storage is optional. */ }
+              }}
+                className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-600 min-h-10"
+                title="仅知识库会在资料不足时说明无法回答；允许联网补充会尝试网络与通用知识。">
+                <option value="auto">允许联网补充</option><option value="knowledge">仅知识库</option>
+              </select>
+            </div>
             <div className="max-w-4xl mx-auto relative">
               {isListening ? (
                 <div className="w-full pl-6 pr-32 py-4 bg-white border-2 border-primary-500/50 rounded-full flex items-center shadow-lg shadow-primary-500/10 h-[58px] transition-all duration-300 overflow-hidden">
@@ -767,8 +862,9 @@ function App() {
                   type="text"
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && handleSend()}
-                  placeholder="输入你的问题，例如：RAG 的核心优势是什么？"
+                  onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && handleSend()}
+                  aria-label="输入问题"
+                  placeholder={config.demo_mode ? "围绕 Atlas 示例资料提问…" : "输入关于文档的问题…"}
                   className="w-full pl-6 pr-32 py-4 bg-gray-50 border border-gray-200 rounded-full focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 transition-all shadow-sm text-gray-700 placeholder-gray-400"
                   disabled={isLoading}
                 />
@@ -791,6 +887,7 @@ function App() {
                   >
                     <button
                       onClick={handleMicClick}
+                      aria-label={isListening ? "停止录音" : "开始录音"}
                       className={`h-full aspect-square rounded-full flex items-center justify-center transition-all shadow-sm active:scale-95 ${
                         isListening
                           ? "bg-red-500 text-white animate-pulse ring-4 ring-red-200"

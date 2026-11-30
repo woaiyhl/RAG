@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { RagMetrics, RegenerationInfo } from "../types/rag";
 
 export interface Message {
   role: "user" | "assistant";
@@ -7,6 +8,8 @@ export interface Message {
   id: string; // Database ID (can be temporary timestamp initially)
   uid: string; // Frontend unique ID for rendering (never changes)
   status?: string; // Current processing status (e.g. "Retrieving docs...")
+  metrics?: RagMetrics | null;
+  regeneration?: RegenerationInfo | null;
 }
 
 interface ConversationState {

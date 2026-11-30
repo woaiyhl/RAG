@@ -4,6 +4,12 @@ backend/__pycache__/
 backend/*.pyc
 backend/.env
 backend/data/chroma_db/
+backend/demo_data/
+backend/.pytest_cache/
+**/__pycache__/
+certs/
+deploy.tar.gz
+backend/evaluation/results/
 backend/data/*.pdf
 backend/data/*.txt
 !backend/data/test_doc.txt

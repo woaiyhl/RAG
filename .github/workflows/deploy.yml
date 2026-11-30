@@ -1,47 +1,51 @@
-name: Deploy to Aliyun
+name: Verify and deploy to Aliyun
 
 on:
   push:
-    # 监听所有分支的推送，或者您可以指定特定分支
-    branches:
-      - main
-      - master
-      - "dev"
-      - "feature/**"
+    branches: [main, master, dev, 'feature/**']
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: rag-deployment
+  cancel-in-progress: false
+
 jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: verify
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-
-      - name: Copy files via SCP
-        uses: appleboy/scp-action@master
+      - uses: actions/checkout@v4
+      - name: Package source without runtime data or credentials
+        run: >-
+          tar --exclude='./.git' --exclude='./backend/data'
+          --exclude='./backend/demo_data' --exclude='./backend/.env'
+          --exclude='./frontend/.env' --exclude='./frontend/.env.local'
+          --exclude='./certs' --exclude='./deploy.tar.gz'
+          -czf deploy.tar.gz .
+      - name: Copy release package
+        uses: appleboy/scp-action@v1
         with:
-          host: "47.96.23.187"
-          username: "root"
+          host: ${{ vars.DEPLOY_HOST || '47.96.23.187' }}
+          username: ${{ vars.DEPLOY_USER || 'root' }}
           password: ${{ secrets.REMOTE_PASSWORD }}
-          source: "."
-          target: "/root/rag-project"
-          rm: false
-          strip_components: 0
-          # exclude 参数在 appleboy/scp-action 中不存在，改用 rm 排除或 tar 命令（这里暂时移除 exclude 以修复报错）
-          # scp-action 默认会传输所有文件，如果需要排除，可以使用 tar 排除后再传输，或者忽略此问题
-          # 或者改用 rsync action，但 scp-action 更简单。
-          # 实际上 scp-action 的 exclude 参数已被废弃或不支持，我们直接移除它。
-          # 如果不想传 node_modules，可以在 checkout 步骤后删除它们（如果存在）
-
-      - name: Execute remote deployment
-        uses: appleboy/ssh-action@master
+          source: deploy.tar.gz
+          target: /root/rag-project
+      - name: Deploy and wait for healthy services
+        uses: appleboy/ssh-action@v1
         with:
-          host: "47.96.23.187"
-          username: "root"
+          host: ${{ vars.DEPLOY_HOST || '47.96.23.187' }}
+          username: ${{ vars.DEPLOY_USER || 'root' }}
           password: ${{ secrets.REMOTE_PASSWORD }}
+          command_timeout: 20m
           script: |
+            set -eu
             cd /root/rag-project
-            chmod +x deploy.sh
-            # 强制重新构建，确保新分支代码生效
-            ./deploy.sh
+            test -f backend/.env
+            tar -xzf deploy.tar.gz
+            bash deploy.sh

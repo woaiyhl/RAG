@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from app.core.demo import demo_visitor, check_conversation_access, consume_demo_budget
 from sqlalchemy.orm import Session
 from app.core.database import get_db, SessionLocal
 from app.services.conversation_service import ConversationService
@@ -6,7 +7,7 @@ from app.schemas.conversation import Conversation, ConversationCreate, Conversat
 from app.services.rag_engine import RAGEngine
 from fastapi.responses import StreamingResponse
 from fastapi.concurrency import run_in_threadpool
-from typing import List
+from typing import List, Literal
 import json
 import logging
 from pydantic import BaseModel
@@ -23,27 +24,32 @@ def format_chat_error(error: str) -> str:
 
 class ChatRequest(BaseModel):
     query: str
+    answer_mode: Literal["auto", "knowledge"] = "auto"
 
 @router.get("/", response_model=List[Conversation])
 def read_conversations(
     skip: int = 0,
     limit: int = 100,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    request: Request = None,
 ):
-    return conversation_service.get_conversations(db, skip=skip, limit=limit)
+    return conversation_service.get_conversations(db, skip=skip, limit=limit, visitor_id=demo_visitor(request))
 
 @router.post("/", response_model=Conversation)
 def create_conversation(
     conversation: ConversationCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    request: Request = None,
 ):
-    return conversation_service.create_conversation(db, conversation)
+    return conversation_service.create_conversation(db, conversation, visitor_id=demo_visitor(request))
 
 @router.get("/{conversation_id}", response_model=ConversationDetail)
 def read_conversation(
     conversation_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    request: Request = None,
 ):
+    check_conversation_access(db, conversation_id, request)
     db_conversation = conversation_service.get_conversation(db, conversation_id)
     if db_conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -56,8 +62,10 @@ def read_conversation(
 @router.delete("/{conversation_id}")
 def delete_conversation(
     conversation_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    request: Request = None,
 ):
+    check_conversation_access(db, conversation_id, request)
     success = conversation_service.delete_conversation(db, conversation_id)
     if not success:
         raise HTTPException(status_code=404, detail="Conversation not found")
@@ -67,8 +75,10 @@ def delete_conversation(
 def delete_message(
     conversation_id: str,
     message_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    request: Request = None,
 ):
+    check_conversation_access(db, conversation_id, request)
     success = conversation_service.delete_message(db, conversation_id, message_id)
     if not success:
         raise HTTPException(status_code=404, detail="Message not found")
@@ -78,8 +88,11 @@ def delete_message(
 async def chat_stream(
     conversation_id: str,
     request: ChatRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    http_request: Request = None,
 ):
+    check_conversation_access(db, conversation_id, http_request)
+    consume_demo_budget(db, http_request, request.query)
     # 1. Check conversation exists
     conversation = conversation_service.get_conversation(db, conversation_id)
     if not conversation:
@@ -106,11 +119,10 @@ async def chat_stream(
             chat_history.append({"role": msg.role, "content": msg.content})
 
     # 4. Stream Response
-    rag_engine = RAGEngine()
-    
     async def generate():
         full_answer = ""
         sources = []
+        metrics = None
         is_saved = False
 
         def append_error(error: str) -> str:
@@ -126,6 +138,7 @@ async def chat_stream(
                     role="assistant",
                     content=full_answer,
                     sources=json.dumps(sources) if sources else None,
+                    metrics=metrics,
                 )
                 saved_msg = conversation_service.add_message(session, conversation_id, assistant_msg)
                 is_saved = True
@@ -133,15 +146,21 @@ async def chat_stream(
 
         try:
             try:
-                async for chunk in rag_engine.astream_answer_generator(request.query, chat_history=chat_history):
+                rag_engine = RAGEngine()
+                async for chunk in rag_engine.astream_answer_generator(request.query, chat_history=chat_history, answer_mode=request.answer_mode):
                     if chunk.get("error"):
                         error = append_error(str(chunk["error"]))
                         yield f"data: {json.dumps({'error': error})}\n\n"
                         break
+                    if chunk.get("answer_reset"):
+                        full_answer = ""
+                        sources = []
                     if "answer" in chunk:
                         full_answer += chunk["answer"]
                     if "sources" in chunk:
                         sources = chunk["sources"]
+                    if "metrics" in chunk:
+                        metrics = chunk["metrics"]
                     yield f"data: {json.dumps(chunk)}\n\n"
 
                 if not full_answer.strip():
@@ -152,7 +171,7 @@ async def chat_stream(
                 error = append_error(str(e))
                 yield f"data: {json.dumps({'error': error})}\n\n"
 
-            yield f"data: {json.dumps(save_answer())}\n\n"
+            yield f"data: {json.dumps({**save_answer(), 'done': True})}\n\n"
         finally:
             # If not saved (e.g. aborted or error) and we have some content, save it
             if not is_saved and full_answer:

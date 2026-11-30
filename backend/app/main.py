@@ -1,22 +1,35 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
-from app.core.database import Base, engine
+from app.core.database import Base, engine, SessionLocal
+from contextlib import asynccontextmanager
 # Import models to register them with Base
-from app.models import conversation, document 
+from app.models import conversation, document, demo
+from app.core.demo import DemoSessionMiddleware
 
 # Create tables
 Base.metadata.create_all(bind=engine)
 
 from app.api.api import api_router
+from app.services.regeneration import recover_interrupted_regenerations
+
+
+@asynccontextmanager
+async def lifespan(app):
+    # Current deployment has one backend process. Recover only its abandoned attempts.
+    with SessionLocal() as session:
+        recover_interrupted_regenerations(session)
+    yield
 
 app = FastAPI(
     title="RAG Knowledge Base API",
     description="API for RAG Knowledge Base System",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.include_router(api_router, prefix="/api/v1")
+app.add_middleware(DemoSessionMiddleware)
 
 # CORS Configuration
 app.add_middleware(

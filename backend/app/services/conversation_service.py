@@ -1,19 +1,26 @@
 from sqlalchemy.orm import Session
-from app.models.conversation import Conversation, Message
+from app.models.conversation import Conversation, Message, MessageTrace
+from app.models.demo import DemoConversationOwner
 from app.schemas.conversation import ConversationCreate, MessageCreate
 from typing import List, Optional
 import json
 
 class ConversationService:
-    def get_conversations(self, db: Session, skip: int = 0, limit: int = 100) -> List[Conversation]:
-        return db.query(Conversation).order_by(Conversation.updated_at.desc()).offset(skip).limit(limit).all()
+    def get_conversations(self, db: Session, skip: int = 0, limit: int = 100, visitor_id=None) -> List[Conversation]:
+        query = db.query(Conversation)
+        if visitor_id:
+            query = query.join(DemoConversationOwner).filter(DemoConversationOwner.visitor_id == visitor_id)
+        return query.order_by(Conversation.updated_at.desc()).offset(skip).limit(limit).all()
 
     def get_conversation(self, db: Session, conversation_id: str) -> Optional[Conversation]:
         return db.query(Conversation).filter(Conversation.id == conversation_id).first()
 
-    def create_conversation(self, db: Session, conversation: ConversationCreate) -> Conversation:
+    def create_conversation(self, db: Session, conversation: ConversationCreate, visitor_id=None) -> Conversation:
         db_conversation = Conversation(title=conversation.title)
         db.add(db_conversation)
+        db.flush()
+        if visitor_id:
+            db.add(DemoConversationOwner(conversation_id=db_conversation.id, visitor_id=visitor_id))
         db.commit()
         db.refresh(db_conversation)
         return db_conversation
@@ -21,6 +28,7 @@ class ConversationService:
     def delete_conversation(self, db: Session, conversation_id: str) -> bool:
         db_conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()
         if db_conversation:
+            db.query(DemoConversationOwner).filter_by(conversation_id=conversation_id).delete()
             db.delete(db_conversation)
             db.commit()
             return True
@@ -51,6 +59,8 @@ class ConversationService:
             sources=sources_str
         )
         db.add(db_message)
+        if message.metrics is not None:
+            db_message.trace = MessageTrace(data=json.dumps(message.metrics, ensure_ascii=False))
         
         # Update conversation updated_at
         db_conversation = db.query(Conversation).filter(Conversation.id == conversation_id).first()

@@ -6,14 +6,27 @@ class MessageBase(BaseModel):
     role: str
     content: str
     sources: Optional[str] = None
+    metrics: Optional[dict] = None
 
 class MessageCreate(MessageBase):
     pass
+
+class RegenerationInfo(BaseModel):
+    id: str
+    status: str
+    answer_mode: str
+    error: Optional[str] = None
+    created_at: datetime
+    finished_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
 
 class Message(MessageBase):
     id: int
     conversation_id: str
     created_at: datetime
+    regeneration: Optional[RegenerationInfo] = None
 
     class Config:
         from_attributes = True

@@ -146,7 +146,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({ open, onClose,
     setIsFullscreen(!isFullscreen);
   };
 
-  if (!open || !previewFile) return null;
+  if (!previewFile) return null;
 
   return (
     <Modal
@@ -164,6 +164,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({ open, onClose,
             <Tooltip title={isFullscreen ? "退出全屏" : "全屏"}>
               <button
                 onClick={toggleFullscreen}
+                aria-label={isFullscreen ? "退出全屏" : "全屏"}
                 className="p-1.5 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-md transition-colors flex items-center justify-center"
               >
                 {isFullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
@@ -173,6 +174,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({ open, onClose,
             <Tooltip title="关闭">
               <button
                 onClick={onClose}
+                aria-label="关闭文档预览"
                 className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors flex items-center justify-center"
               >
                 <CloseOutlined />
