@@ -22,12 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Package source without runtime data or credentials
-        run: >-
-          tar --exclude='./.git' --exclude='./backend/data'
-          --exclude='./backend/demo_data' --exclude='./backend/.env'
-          --exclude='./frontend/.env' --exclude='./frontend/.env.local'
-          --exclude='./certs' --exclude='./deploy.tar.gz'
-          -czf deploy.tar.gz .
+        run: |
+          release_archive="$RUNNER_TEMP/rag-release-${GITHUB_SHA}.tar.gz"
+          tar --exclude='./.git' --exclude='./backend/data' \
+            --exclude='./backend/demo_data' --exclude='./backend/.env' \
+            --exclude='./frontend/.env' --exclude='./frontend/.env.local' \
+            --exclude='./certs' --exclude='./deploy.tar.gz' \
+            -czf "$release_archive" .
+          mv "$release_archive" deploy.tar.gz
       - name: Copy release package
         uses: appleboy/scp-action@v1
         with:
